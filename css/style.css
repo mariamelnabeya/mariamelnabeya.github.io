@@ -141,3 +141,7 @@ body.has-fab .xmas{padding-bottom:100px}
 .item small s{color:var(--soft)}
 /* when the bottom message is hidden, keep space for the cart button under the last text */
 body.has-fab.no-banner .foot{padding-bottom:100px}
+
+/* ---- Your own picture in the bottom message (any size: it is fitted automatically) ---- */
+.banner-img{display:block;margin:0 auto 12px;width:auto;height:auto;max-width:min(520px,90%);max-height:200px;object-fit:contain;border-radius:14px}
+.banner-img[hidden],.xmas-ducks[hidden]{display:none}

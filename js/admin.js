@@ -784,52 +784,120 @@ function revFinish(msg) {
     (rev.failed && rev.failed.length ? ` These didn't work and kept their old photo: ${rev.failed.join(", ")}.` : "");
 }
 
-// ---------- requests (confirmed sent on WhatsApp) ----------
+// ---------- requests ----------
+// Steps:  New -> Preparing -> Done.  Cancel any time before Done.
+// The database lowers the stock once (at Preparing, or at Done if you skip Preparing)
+// and puts it back if the request is cancelled or moved back to New.
 let requests = [];
+const STEP = {
+  new: { label: "🆕 New", pill: "new" },
+  preparing: { label: "📦 Preparing", pill: "preparing" },
+  done: { label: "✅ Done", pill: "done" },
+  cancelled: { label: "✖ Cancelled", pill: "cancelled" }
+};
 function showTab(which) {
-  const views = { gifts: ["tabGifts", "giftsView"], requests: ["tabRequests", "requestsView"], message: ["tabMessage", "messageView"] };
+  const views = { gifts: ["tabGifts", "giftsView"], requests: ["tabRequests", "requestsView"],
+    girls: ["tabGirls", "girlsView"], message: ["tabMessage", "messageView"] };
   Object.entries(views).forEach(([k, [tab, view]]) => {
     const on = k === which;
     $(view).hidden = !on; $(tab).classList.toggle("on", on); $(tab).setAttribute("aria-selected", String(on));
   });
   if (which === "requests") loadRequests();
+  if (which === "girls") openGirls();
   if (which === "message") loadMessage();
 }
 $("tabGifts").onclick = () => showTab("gifts");
 $("tabRequests").onclick = () => showTab("requests");
+$("tabGirls").onclick = () => showTab("girls");
 $("tabMessage").onclick = () => showTab("message");
 
 // ---------- the message at the bottom of the shop ----------
+let msgImg = null;          // picture saved in the shop now (or null = Santa ducks)
+let msgPending;             // undefined = no change, null = back to Santa ducks, {blob, ext, url} = new picture
 function previewMessage() {
   $("msgPrevTitle").textContent = $("msgTitle").value.trim() || "(no big text)";
   $("msgPrevText").textContent = $("msgText").value.trim();
   $("msgPreview").classList.toggle("off", !$("msgShow").checked);
   $("msgHiddenNote").hidden = $("msgShow").checked;
+  const src = msgPending === undefined ? msgImg : (msgPending && msgPending.url);
+  $("msgPrevImg").hidden = !src; if (src) $("msgPrevImg").src = src;
+  $("msgPrevDucks").hidden = !!src;
+  $("msgDucks").disabled = !src;
 }
 ["msgShow", "msgTitle", "msgText"].forEach(id => $(id).addEventListener("input", previewMessage));
 async function loadMessage() {
   $("msgError").textContent = "";
-  const { data, error } = await sb.from("settings").select("banner_show,banner_title,banner_text").eq("id", 1).maybeSingle();
+  const { data, error } = await sb.from("settings").select("banner_show,banner_title,banner_text,banner_image").eq("id", 1).maybeSingle();
   if (error || !data) { $("msgError").textContent = error ? friendly(error) : "The shop settings are missing in the database."; return; }
   $("msgShow").checked = data.banner_show; $("msgTitle").value = data.banner_title; $("msgText").value = data.banner_text;
+  msgImg = data.banner_image || null;
+  if (msgPending && msgPending.url) URL.revokeObjectURL(msgPending.url);
+  msgPending = undefined;
   previewMessage();
 }
+// Any picture is made a sensible size automatically (never stretched bigger).
+// PNG/WebP keep their see-through background; photos become a light JPEG.
+async function fitBanner(file) {
+  const bmp = await bitmapOf(file);
+  const keepAlpha = /png|webp|gif/i.test(file.type);
+  for (const max of [1000, 800, 600]) {
+    const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = scaledCanvas(bmp, 0, 0, bmp.width, bmp.height, bmp.width * s, bmp.height * s);
+    const blob = keepAlpha ? await new Promise(r => c.toBlob(r, "image/png")) : await canvasToJpeg(c, 0.88);
+    if (blob && blob.size < 2.5e6) return { blob, ext: keepAlpha ? "png" : "jpg" };
+  }
+  throw new Error("This picture is too big. Please choose another one.");
+}
+$("msgPhoto").addEventListener("change", async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  if (!file) return;
+  $("msgError").textContent = "";
+  try {
+    const fit = await fitBanner(file);
+    if (msgPending && msgPending.url) URL.revokeObjectURL(msgPending.url);
+    msgPending = { ...fit, url: URL.createObjectURL(fit.blob) };
+    previewMessage();
+    toast("Picture ready. Press Save to put it in the shop.");
+  } catch (ex) { $("msgError").textContent = friendly(ex); }
+});
+$("msgDucks").onclick = () => {
+  if (msgPending && msgPending.url) URL.revokeObjectURL(msgPending.url);
+  msgPending = msgImg ? null : undefined;
+  previewMessage();
+};
 $("msgForm").addEventListener("submit", async e => {
   e.preventDefault();
   const row = { banner_show: $("msgShow").checked, banner_title: $("msgTitle").value.trim(), banner_text: $("msgText").value.trim() };
   if (row.banner_show && !row.banner_title) { $("msgError").textContent = "Please type the big text, or untick “Show this message”."; return; }
   $("msgError").textContent = "";
   const b = $("msgSave"); b.disabled = true; b.textContent = "Saving…";
-  const { error } = await sb.from("settings").update(row).eq("id", 1);
-  b.disabled = false; b.textContent = "Save";
-  if (error) { $("msgError").textContent = friendly(error); return; }
-  toast(row.banner_show ? "Saved! The new message is in the shop 📣" : "Saved! The message is now hidden in the shop.");
+  let newUrl = null;
+  try {
+    if (msgPending) {
+      const path = `banner/${Date.now()}.${msgPending.ext}`;
+      const { error: upErr } = await sb.storage.from(bucket).upload(path, msgPending.blob,
+        { contentType: msgPending.ext === "png" ? "image/png" : "image/jpeg", cacheControl: "31536000", upsert: false });
+      if (upErr) throw upErr;
+      newUrl = row.banner_image = sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+    } else if (msgPending === null) row.banner_image = null;
+    const { error } = await sb.from("settings").update(row).eq("id", 1);
+    if (error) throw error;
+    if ("banner_image" in row && msgImg && msgImg !== row.banner_image) await deletePhoto(msgImg);
+    if ("banner_image" in row) msgImg = row.banner_image;
+    if (msgPending && msgPending.url) URL.revokeObjectURL(msgPending.url);
+    msgPending = undefined; previewMessage();
+    toast(row.banner_show ? "Saved! The new message is in the shop 📣" : "Saved! The message is now hidden in the shop.");
+  } catch (ex) {
+    if (newUrl) await deletePhoto(newUrl);
+    $("msgError").textContent = friendly(ex);
+  } finally { b.disabled = false; b.textContent = "Save"; }
 });
+
 $("reqFilter").addEventListener("change", renderRequests);
 $("reqRefresh").onclick = () => loadRequests();
 
 async function loadRequests() {
-  const { data, error } = await sb.from("requests").select("*").order("created_at", { ascending: false }).limit(300);
+  const { data, error } = await sb.from("requests").select("*").order("created_at", { ascending: false }).limit(5000);
   if (error) { toast(friendly(error)); return; }
   requests = data;
   renderRequests();
@@ -842,14 +910,15 @@ async function refreshNewBadge() {
   const { count } = await sb.from("requests").select("id", { count: "exact", head: true }).eq("status", "new");
   $("newCount").textContent = count || 0; $("newCount").hidden = !count;
 }
+const itemText = it => `${it.name} × ${it.qty} = ${it.qty * it.points} Ducks` + (it.was > it.points ? ` (on discount: ${it.points} instead of ${it.was} each)` : "");
 
 function renderRequests() {
   updateNewBadge();
   const f = $("reqFilter").value;
-  const list = requests.filter(r => f === "all" || r.status === f);
+  const list = requests.filter(r => f === "all" || r.status === f || (f === "todo" && (r.status === "new" || r.status === "preparing")));
   const box = $("reqList"); box.innerHTML = "";
   if (!list.length) {
-    box.innerHTML = `<p class="muted">${f === "new" ? "No new requests. When a girl taps “Open WhatsApp” in the shop, her request appears here." : "Nothing here yet."}</p>`;
+    box.innerHTML = `<p class="muted">${f === "todo" || f === "new" ? "Nothing to do 🎉 When a girl taps “Open WhatsApp” in the shop, her request appears here." : "Nothing here yet."}</p>`;
     return;
   }
   const when = d => new Date(d).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -862,36 +931,227 @@ function renderRequests() {
     const refEl = document.createElement("span"); refEl.className = "ref"; refEl.textContent = r.ref;
     refEl.title = "Search this order number in WhatsApp to find her message";
     const meta = document.createElement("small"); meta.textContent = when(r.created_at);
-    const pill = document.createElement("span"); pill.className = "pill " + (stale ? "stale" : r.status);
-    pill.textContent = stale ? "Probably not sent?" : { new: "New", done: "Done", cancelled: "Cancelled" }[r.status];
+    const pill = document.createElement("span"); pill.className = "pill " + (stale ? "stale" : STEP[r.status].pill);
+    pill.textContent = stale ? "Probably not sent?" : STEP[r.status].label;
     head.append(who, refEl, meta, pill);
     const ul = document.createElement("ul");
-    (r.items || []).forEach(it => { const li = document.createElement("li"); li.textContent = `${it.name} × ${it.qty} = ${it.qty * it.points} Ducks` + (it.was > it.points ? ` (on discount: ${it.points} instead of ${it.was} each)` : ""); ul.appendChild(li); });
+    (r.items || []).forEach(it => { const li = document.createElement("li"); li.textContent = itemText(it); ul.appendChild(li); });
     const tot = document.createElement("div"); tot.className = "req-total"; tot.textContent = `${r.total_gifts} gift${r.total_gifts === 1 ? "" : "s"} · ${r.total_points} Ducks`;
     const act = document.createElement("div"); act.className = "req-actions";
-    if (r.status === "new") {
-      act.append(btn("✅ Done (lower stock)", "primary", () => reqAction(r, "done")), btn("Cancel", "ghost", () => reqAction(r, "cancel")));
-    } else {
-      act.append(btn(r.status === "done" ? "↩ Undo (put stock back)" : "↩ Make it new again", "ghost", () => reqAction(r, "reopen")));
-      if (r.status === "cancelled") act.append(btn("🗑 Delete", "danger", () => reqAction(r, "delete")));
-    }
+    const go = (text, cls, to) => btn(text, cls, () => reqAction(r, to));
+    if (r.status === "new") act.append(go("📦 Preparing", "primary", "preparing"), go("✅ Done (she received it)", "ghost", "done"), go("✖ Cancel", "ghost", "cancelled"));
+    else if (r.status === "preparing") act.append(go("✅ Done (she received it)", "primary", "done"), go("↩ Back to New", "ghost", "new"), go("✖ Cancel", "ghost", "cancelled"));
+    else if (r.status === "done") act.append(go("↩ Undo (back to Preparing)", "ghost", "preparing"));
+    else act.append(go("↩ Make it new again", "ghost", "new"), go("🗑 Delete", "danger", "delete"));
     el.append(head, ul, tot, act);
     box.appendChild(el);
   });
 }
 
-async function reqAction(r, what) {
+async function reqAction(r, to) {
   let error;
-  if (what === "done") ({ error } = await sb.rpc("complete_request", { p_id: r.id }));
-  else if (what === "reopen") ({ error } = await sb.rpc("reopen_request", { p_id: r.id }));
-  else if (what === "delete") {
+  if (to === "delete") {
     if (!confirm(`Delete ${r.name}'s cancelled request ${r.ref}? This cannot be undone.`)) return;
     ({ error } = await sb.from("requests").delete().eq("id", r.id));
-  }
-  else ({ error } = await sb.from("requests").update({ status: "cancelled" }).eq("id", r.id));
+  } else ({ error } = await sb.rpc("set_request_status", { p_id: r.id, p_status: to }));
   if (error) { toast(friendly(error)); return; }
-  toast({ done: `Done! Stock lowered for ${r.name}'s gifts.`, reopen: "Moved back to New.", delete: "Request deleted." }[what] || "Request cancelled (stock not changed).");
+  toast({
+    preparing: r.status === "done" ? "Moved back to Preparing." : `📦 Preparing ${r.name}'s gifts. Stock lowered.`,
+    done: `✅ Done! ${r.name} received her gifts.`,
+    new: "Moved back to New." + (r.status === "preparing" ? " Stock put back." : ""),
+    cancelled: "Request cancelled." + (r.status === "preparing" ? " Stock put back." : ""),
+    delete: "Request deleted."
+  }[to]);
   await Promise.all([loadRequests(), loadGifts()]);
+  if (!$("girlsView").hidden) renderGirls();
+}
+
+// ---------- girls: who ordered what, by month ----------
+const monthKey = d => { const t = new Date(d); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; };
+const monthName = k => new Date(+k.slice(0, 4), +k.slice(5) - 1, 1).toLocaleString([], { month: "long", year: "numeric" });
+// One "key" per spelling: lower case, single spaces, no accents; Arabic letters that are often written differently are made the same.
+const nameKey = n => n.trim().toLowerCase().normalize("NFKD").replace(/[̀-ًͯ-ٰٟ]/g, "")
+  .replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ");
+let aliases = new Map();          // spelling key -> the name to show for her
+const pickedGirls = new Set();    // girls ticked for merging (their keys)
+let girlGroups = new Map();       // key -> { key, name, spellings: Map(key -> written name), orders, gifts, points }
+
+async function loadAliases() {
+  const { data, error } = await sb.from("girl_alias").select("alias_key,main_name");
+  if (error) { toast(friendly(error)); return; }
+  aliases = new Map(data.map(a => [a.alias_key, a.main_name]));
+}
+function whoIs(raw) {
+  const k = nameKey(raw), main = aliases.get(k);
+  return main ? { key: nameKey(main), name: main, spelling: k } : { key: k, name: raw.trim().replace(/\s+/g, " "), spelling: k };
+}
+function groupGirls(list) {
+  const groups = new Map();
+  list.forEach(r => {
+    const w = whoIs(r.name);
+    if (!groups.has(w.key)) groups.set(w.key, { key: w.key, name: w.name, spellings: new Map(), orders: [], gifts: 0, points: 0 });
+    const g = groups.get(w.key);
+    if (!g.spellings.has(w.spelling)) g.spellings.set(w.spelling, r.name.trim().replace(/\s+/g, " "));
+    g.orders.push(r);
+    if (r.status !== "cancelled") { g.gifts += r.total_gifts; g.points += r.total_points; }
+  });
+  return groups;
+}
+
+function fillMonths() {
+  const sel = $("girlsMonth"), keep = sel.value;
+  const months = [...new Set(requests.map(r => monthKey(r.created_at)))].sort().reverse();
+  const now = monthKey(new Date());
+  if (!months.includes(now)) months.unshift(now);
+  sel.innerHTML = "";
+  months.forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = monthName(k) + (k === now ? " (this month)" : ""); sel.appendChild(o); });
+  const all = document.createElement("option"); all.value = "all"; all.textContent = "All time"; sel.appendChild(all);
+  sel.value = keep && [...sel.options].some(o => o.value === keep) ? keep : now;
+}
+["girlsMonth", "girlsSearch", "girlsCancelled"].forEach(id => $(id).addEventListener("input", () => renderGirls(false)));
+async function openGirls() { await Promise.all([loadRequests(), loadAliases()]); renderGirls(); }
+
+function renderGirls(refillMonths = true) {
+  if (refillMonths) fillMonths();
+  renderSuggestions();
+  const m = $("girlsMonth").value, q = nameKey($("girlsSearch").value), withCancelled = $("girlsCancelled").checked;
+  girlGroups = groupGirls(requests.filter(r => (m === "all" || monthKey(r.created_at) === m) && (withCancelled || r.status !== "cancelled")));
+  [...pickedGirls].forEach(k => { if (!girlGroups.has(k)) pickedGirls.delete(k); });
+  const girls = [...girlGroups.values()].filter(g => !q || [...g.spellings.keys()].some(k => k.includes(q)) || g.key.includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const orders = girls.reduce((s, g) => s + g.orders.length, 0), gifts = girls.reduce((s, g) => s + g.gifts, 0), pts = girls.reduce((s, g) => s + g.points, 0);
+  $("girlsSummary").textContent = girls.length
+    ? `${girls.length} girl${girls.length === 1 ? "" : "s"} · ${orders} order${orders === 1 ? "" : "s"} · ${gifts} gift${gifts === 1 ? "" : "s"} · ${pts} Ducks`
+    : "";
+  const box = $("girlsList"); box.innerHTML = "";
+  updateMergeBar();
+  if (!girls.length) { box.innerHTML = `<p class="muted">${q ? "No girl with this name." : "No orders in this month yet."}</p>`; return; }
+  const day = d => new Date(d).toLocaleDateString([], { day: "numeric", month: "short" });
+  girls.forEach(g => {
+    const card = document.createElement("article"); card.className = "girl" + (pickedGirls.has(g.key) ? " is-picked" : "");
+    const head = document.createElement("div"); head.className = "girl-head";
+    const pick = document.createElement("label"); pick.className = "girl-pick";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = pickedGirls.has(g.key);
+    cb.setAttribute("aria-label", `Choose ${g.name} to merge`);
+    cb.onchange = () => { cb.checked ? pickedGirls.add(g.key) : pickedGirls.delete(g.key); card.classList.toggle("is-picked", cb.checked); updateMergeBar(); };
+    const nm = document.createElement("b"); nm.textContent = g.name;
+    pick.append(cb, nm);
+    const sum = document.createElement("small"); sum.textContent = `${g.orders.length} order${g.orders.length === 1 ? "" : "s"} · ${g.gifts} gift${g.gifts === 1 ? "" : "s"} · ${g.points} Ducks`;
+    head.append(pick, sum);
+    card.appendChild(head);
+    // Other spellings merged into her (tap ✕ to make that spelling a separate girl again)
+    const others = [...g.spellings.entries()].filter(([k]) => k !== g.key);
+    if (others.length) {
+      const sp = document.createElement("div"); sp.className = "girl-aka"; sp.append("Also written: ");
+      others.forEach(([k, written]) => {
+        const chip = document.createElement("span"); chip.className = "aka"; chip.textContent = written;
+        if (aliases.has(k)) {
+          const x = document.createElement("button"); x.type = "button"; x.textContent = "✕";
+          x.title = `“${written}” is not ${g.name}: make her a separate girl again`; x.setAttribute("aria-label", x.title);
+          x.onclick = () => separateSpelling(k, written, g.name);
+          chip.appendChild(x);
+        }
+        sp.appendChild(chip);
+      });
+      card.appendChild(sp);
+    }
+    const ul = document.createElement("ul"); ul.className = "girl-orders";
+    g.orders.forEach(r => {
+      const li = document.createElement("li"); if (r.status === "cancelled") li.className = "is-cancelled";
+      const top = document.createElement("div"); top.className = "girl-order-top";
+      const d = document.createElement("span"); d.textContent = day(r.created_at);
+      const ref = document.createElement("span"); ref.className = "ref"; ref.textContent = r.ref;
+      const pill = document.createElement("span"); pill.className = "pill " + STEP[r.status].pill; pill.textContent = STEP[r.status].label;
+      top.append(d, ref, pill);
+      if (nameKey(r.name) !== g.key) { const as = document.createElement("span"); as.className = "as"; as.textContent = `as “${r.name.trim()}”`; top.appendChild(as); }
+      const what = document.createElement("div"); what.className = "girl-items";
+      what.textContent = (r.items || []).map(it => `${it.name} × ${it.qty}`).join(", ") + ` — ${r.total_points} Ducks`;
+      li.append(top, what); ul.appendChild(li);
+    });
+    card.appendChild(ul); box.appendChild(card);
+  });
+}
+
+// ---- merging ----
+function updateMergeBar() {
+  const picked = [...pickedGirls].map(k => girlGroups.get(k)).filter(Boolean);
+  $("mergeBar").hidden = picked.length < 1;
+  $("mergeCount").textContent = picked.length === 1 ? "1 selected: tick one more" : `${picked.length} selected`;
+  $("mergeGo").disabled = picked.length < 2;
+  const sel = $("mergeKeep"), keep = sel.value; sel.innerHTML = "";
+  picked.sort((a, b) => b.orders.length - a.orders.length).forEach(g => { const o = document.createElement("option"); o.value = g.key; o.textContent = g.name; sel.appendChild(o); });
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
+$("mergeClear").onclick = () => { pickedGirls.clear(); renderGirls(false); };
+$("mergeGo").onclick = () => {
+  const groups = [...pickedGirls].map(k => girlGroups.get(k)).filter(Boolean);
+  const keep = girlGroups.get($("mergeKeep").value);
+  if (groups.length < 2 || !keep) return;
+  mergeGirls(groups, keep);
+};
+// Every spelling of the merged girls (and older merges into them) now points to the kept name.
+async function mergeGirls(groups, keep) {
+  const keepKey = nameKey(keep.name), merged = new Set(groups.map(g => g.key));
+  const rows = new Map();
+  groups.forEach(g => { g.spellings.forEach((_, k) => rows.set(k, keep.name)); rows.set(g.key, keep.name); });
+  aliases.forEach((main, k) => { if (merged.has(nameKey(main))) rows.set(k, keep.name); });
+  rows.delete(keepKey);
+  const list = [...rows.entries()].map(([alias_key, main_name]) => ({ alias_key, main_name }));
+  $("mergeGo").disabled = true;
+  const { error } = list.length ? await sb.from("girl_alias").upsert(list) : { error: null };
+  // the kept name itself must not point anywhere else
+  if (!error && aliases.has(keepKey)) await sb.from("girl_alias").delete().eq("alias_key", keepKey);
+  $("mergeGo").disabled = false;
+  if (error) { toast(/girl_alias/.test(error.message) ? "The database needs the names update first." : friendly(error)); return; }
+  pickedGirls.clear();
+  await loadAliases(); renderGirls(false);
+  toast(`🔗 Merged into “${keep.name}”. Tap ✕ next to a spelling to undo.`);
+}
+async function separateSpelling(key, written, from) {
+  const { error } = await sb.from("girl_alias").delete().eq("alias_key", key);
+  if (error) { toast(friendly(error)); return; }
+  await loadAliases(); renderGirls(false);
+  toast(`“${written}” is a separate girl again (not ${from}).`);
+}
+
+// ---- "Same girl?" suggestions: names that look almost the same ----
+const NOT_SAME = "duckshop-not-same";
+function notSameList() { try { return JSON.parse(localStorage.getItem(NOT_SAME)) || []; } catch { return []; } }
+function lev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function renderSuggestions() {
+  const all = [...groupGirls(requests.filter(r => r.status !== "cancelled")).values()].slice(0, 400);
+  const skip = new Set(notSameList()), found = [];
+  for (let i = 0; i < all.length && found.length < 5; i++) for (let j = i + 1; j < all.length && found.length < 5; j++) {
+    const a = all[i].key.replace(/ /g, ""), b = all[j].key.replace(/ /g, "");
+    const pair = [all[i].key, all[j].key].sort().join("|");
+    if (skip.has(pair)) continue;
+    const limit = Math.min(a.length, b.length) >= 9 ? 2 : 1;   // 1 letter different (2 for long full names)
+    if (a === b || lev(a, b) <= limit) found.push([all[i], all[j], pair]);
+  }
+  const box = $("girlsSuggest"); box.innerHTML = ""; box.hidden = !found.length;
+  if (!found.length) return;
+  const h = document.createElement("b"); h.textContent = "🤔 Same girl? These names look almost the same:"; box.appendChild(h);
+  found.forEach(([a, b, pair]) => {
+    const [big, small] = a.orders.length >= b.orders.length ? [a, b] : [b, a];
+    const row = document.createElement("div"); row.className = "suggest-row";
+    const t = document.createElement("span");
+    t.textContent = `“${big.name}” (${big.orders.length} order${big.orders.length === 1 ? "" : "s"}) and “${small.name}” (${small.orders.length} order${small.orders.length === 1 ? "" : "s"})`;
+    const yes = btn(`🔗 Merge as “${big.name}”`, "primary", () => mergeGirls([big, small], big));
+    const no = btn("Not the same", "ghost", () => {
+      try { localStorage.setItem(NOT_SAME, JSON.stringify([...notSameList(), pair])); } catch {}
+      renderSuggestions();
+    });
+    row.append(t, yes, no); box.appendChild(row);
+  });
 }
 
 // ---------- backup ----------

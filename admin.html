@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="icon" href="assets/duck.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=20261122h">
-<link rel="stylesheet" href="css/admin.css?v=20261122h">
+<link rel="stylesheet" href="css/style.css?v=20261207a">
+<link rel="stylesheet" href="css/admin.css?v=20261207a">
 </head>
 <body class="admin">
 <header class="admin-top">
@@ -46,19 +46,47 @@
     <div class="tabs" role="tablist" aria-label="Admin sections">
       <button type="button" role="tab" id="tabGifts" class="tab on" aria-selected="true">🎁 Gifts</button>
       <button type="button" role="tab" id="tabRequests" class="tab" aria-selected="false">📋 Requests <span id="newCount" class="badge" hidden>0</span></button>
+      <button type="button" role="tab" id="tabGirls" class="tab" aria-selected="false">👧 Girls</button>
       <button type="button" role="tab" id="tabMessage" class="tab" aria-selected="false">📣 Shop message</button>
+    </div>
+
+    <div id="girlsView" hidden>
+      <div class="admin-tools">
+        <select id="girlsMonth" aria-label="Choose the month"></select>
+        <input id="girlsSearch" type="search" placeholder="Search a girl's name" aria-label="Search a girl's name">
+        <label class="check girls-check"><input id="girlsCancelled" type="checkbox"> <span>Also show cancelled orders</span></label>
+        <p class="muted small">Every girl who ordered, with what she ordered. Choose a month, or <b>All time</b>. Same girl written in different ways? Tick her names and press <b>Merge</b>.</p>
+      </div>
+      <div id="girlsSuggest" class="panel girls-suggest" hidden></div>
+      <div id="girlsSummary" class="girls-summary"></div>
+      <div id="girlsList" class="girls-list"></div>
+      <div id="mergeBar" class="sel-bar" hidden>
+        <b id="mergeCount">0 selected</b>
+        <label class="sel-pct">Keep the name <select id="mergeKeep"></select></label>
+        <button type="button" id="mergeGo" class="primary">🔗 Merge</button>
+        <button type="button" id="mergeClear" class="ghost" aria-label="Unselect all">✕</button>
+      </div>
     </div>
 
     <div id="messageView" hidden>
       <form id="msgForm" class="panel msg-form">
         <h2>Message at the bottom of the shop</h2>
-        <p class="muted small">This is the box with the Santa ducks under the gifts. Change the words, or hide it. Press <b>Save</b> and the shop changes right away.</p>
+        <p class="muted small">This is the box with the Santa ducks under the gifts. Change the words or the picture, or hide it. Press <b>Save</b> and the shop changes right away.</p>
         <label class="check"><input id="msgShow" type="checkbox"> <span>Show this message in the shop</span></label>
+        <div class="msg-photo">
+          <b>Picture</b>
+          <div class="photo-btns">
+            <label class="ghost file-btn">🖼️ Choose a picture<input id="msgPhoto" type="file" accept="image/*" hidden></label>
+            <button type="button" id="msgDucks" class="ghost">🦆 Use the Santa ducks</button>
+          </div>
+          <small class="muted">Any photo works: it is resized automatically to fit nicely. PNG pictures without a background look best.</small>
+        </div>
         <label>Big text <input id="msgTitle" maxlength="120" placeholder="e.g. Wait for our Christmas Collection Soon"></label>
         <label>Small line under it (optional, emojis are fine) <input id="msgText" maxlength="200" placeholder="e.g. ❄ 🎄 ❄"></label>
         <p class="muted small">How it will look:</p>
         <div id="msgPreview" class="xmas msg-preview">
-          <div class="xmas-ducks" aria-hidden="true"><img src="assets/duck-santa.svg" alt=""><img src="assets/duck-santa.svg" alt=""><img src="assets/duck-santa.svg" alt=""></div>
+          <div class="xmas-ducks" id="msgPrevDucks" aria-hidden="true"><img src="assets/duck-santa.svg" alt=""><img src="assets/duck-santa.svg" alt=""><img src="assets/duck-santa.svg" alt=""></div>
+          <img id="msgPrevImg" class="banner-img" alt="" hidden>
           <p class="xmas-title" id="msgPrevTitle"></p>
           <p class="xmas-flakes" id="msgPrevText"></p>
         </div>
@@ -71,13 +99,20 @@
     <div id="requestsView" hidden>
       <div class="admin-tools">
         <select id="reqFilter" aria-label="Show requests">
-          <option value="new">New requests</option>
-          <option value="done">Done</option>
-          <option value="cancelled">Cancelled</option>
+          <option value="todo">To do (New + Preparing)</option>
+          <option value="new">🆕 New</option>
+          <option value="preparing">📦 Preparing</option>
+          <option value="done">✅ Done</option>
+          <option value="cancelled">✖ Cancelled</option>
           <option value="all">All requests</option>
         </select>
         <button type="button" id="reqRefresh" class="ghost">↻ Refresh</button>
-        <p class="muted small">A request appears here when a girl taps <b>Open WhatsApp</b>. Find the same order number (DS-…) in WhatsApp, then press <b>Done</b>: it lowers the stock for you. If it never came on WhatsApp, press <b>Cancel</b>.</p>
+        <ol class="steps muted small">
+          <li><b>🆕 New</b>: a girl tapped <b>Open WhatsApp</b>. Find the same order number (DS-…) in WhatsApp.</li>
+          <li><b>📦 Preparing</b>: you accepted it and are getting it ready (buying it, checking colours…). The stock goes down now, so nobody else can take it.</li>
+          <li><b>✅ Done</b>: she received her gift.</li>
+          <li><b>✖ Cancel</b>: any time before Done (a mistake, or you can't get it). The stock goes back up by itself.</li>
+        </ol>
       </div>
       <div id="reqList" class="req-list"></div>
     </div>
@@ -221,7 +256,7 @@
 </dialog>
 
 <div id="toast" class="toast" role="status"></div>
-<script src="js/config.js?v=20261122h"></script>
-<script type="module" src="js/admin.js?v=20261122h"></script>
+<script src="js/config.js?v=20261207a"></script>
+<script type="module" src="js/admin.js?v=20261207a"></script>
 </body>
 </html>

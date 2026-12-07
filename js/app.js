@@ -37,12 +37,18 @@ async function loadBanner() {
   let b = null;
   if (CONFIG.supabaseUrl && CONFIG.supabaseKey) {
     try {
-      const res = await fetch(`${CONFIG.supabaseUrl}/rest/v1/settings?select=banner_show,banner_title,banner_text&id=eq.1`,
+      const res = await fetch(`${CONFIG.supabaseUrl}/rest/v1/settings?select=*&id=eq.1`,
         { headers: { apikey: CONFIG.supabaseKey }, cache: "no-store" });
       if (res.ok) b = (await res.json())[0] || null;
     } catch {}
   }
   if (b) { $("bannerTitle").textContent = b.banner_title; $("bannerText").textContent = b.banner_text; }
+  if (b && b.banner_image) {
+    // Your own picture instead of the Santa ducks (if it can't load, the ducks come back)
+    const img = $("bannerImg");
+    img.onerror = () => { img.hidden = true; $("bannerDucks").hidden = false; };
+    img.src = b.banner_image; img.hidden = false; $("bannerDucks").hidden = true;
+  }
   const show = b ? b.banner_show && !!b.banner_title : true;   // can't reach the settings: show the default words
   $("banner").hidden = !show;
   document.body.classList.toggle("no-banner", !show);

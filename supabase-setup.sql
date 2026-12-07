@@ -233,3 +233,67 @@ for each row execute function public.touch_updated_at();
 --   insert into public.admins (user_id)
 --   select id from auth.users where email = 'YOUR-ADMIN-EMAIL' on conflict do nothing;
 -- =====================================================================
+
+-- 8) Banner photo + "Preparing" step for requests -----------------------
+-- The bottom message can show your own photo instead of the Santa ducks.
+alter table public.settings add column if not exists banner_image text;
+
+-- Request steps:  New  ->  Preparing  ->  Done        (Cancel any time before Done)
+-- The stock goes down ONCE, when you press Preparing (or Done straight away),
+-- and goes back up if that request is cancelled or moved back to New.
+alter table public.requests add column if not exists stock_taken boolean not null default false;
+alter table public.requests add column if not exists preparing_at timestamptz;
+update public.requests set stock_taken = true where status = 'done' and not stock_taken;
+alter table public.requests drop constraint if exists requests_status_check;
+alter table public.requests add constraint requests_status_check check (status in ('new', 'preparing', 'done', 'cancelled'));
+
+create or replace function public._request_stock(p_items jsonb, p_sign int)
+returns void language plpgsql security definer set search_path = '' as $$
+declare it jsonb;
+begin
+  for it in select value from jsonb_array_elements(p_items) loop
+    update public.gifts set stock = greatest(0, stock + p_sign * (it->>'qty')::int) where id = (it->>'id')::bigint;
+  end loop;
+end $$;
+revoke all on function public._request_stock(jsonb, int) from public, anon, authenticated;
+
+-- One function moves a request to a new step and keeps the stock right.
+create or replace function public.set_request_status(p_id bigint, p_status text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare r record; take boolean;
+begin
+  if not public.is_admin() then raise exception 'Not allowed'; end if;
+  if p_status not in ('new', 'preparing', 'done', 'cancelled') then raise exception 'Unknown step'; end if;
+  select * into r from public.requests where id = p_id for update;
+  if not found or r.status = p_status then return; end if;
+  take := p_status in ('preparing', 'done');            -- these steps hold the gifts for her
+  if take and not r.stock_taken then perform public._request_stock(r.items, -1); end if;
+  if not take and r.stock_taken then perform public._request_stock(r.items, 1); end if;
+  update public.requests set status = p_status, stock_taken = take,
+    preparing_at = case when p_status = 'preparing' then now() when p_status = 'new' then null else preparing_at end,
+    done_at = case when p_status = 'done' then now() else null end
+  where id = p_id;
+end $$;
+revoke all on function public.set_request_status(bigint, text) from public;
+grant execute on function public.set_request_status(bigint, text) to authenticated;
+
+-- The old buttons' functions now use the same rules.
+create or replace function public.complete_request(p_id bigint)
+returns void language sql security definer set search_path = '' as $$ select public.set_request_status(p_id, 'done'); $$;
+create or replace function public.reopen_request(p_id bigint)
+returns void language sql security definer set search_path = '' as $$ select public.set_request_status(p_id, 'new'); $$;
+
+-- 9) Same girl, different spellings -------------------------------------
+-- "alias_key" is a spelling (lower case, single spaces); "main_name" is the name to show for her.
+-- Only the admin can see or change this list.
+create table if not exists public.girl_alias (
+  alias_key  text primary key check (char_length(alias_key) between 1 and 60),
+  main_name  text not null check (char_length(main_name) between 1 and 60),
+  created_at timestamptz not null default now()
+);
+alter table public.girl_alias enable row level security;
+revoke all on public.girl_alias from anon, authenticated;
+grant select, insert, update, delete on public.girl_alias to authenticated;
+drop policy if exists "Admin manages girl names" on public.girl_alias;
+create policy "Admin manages girl names" on public.girl_alias
+  for all to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));
