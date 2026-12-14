@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="icon" href="assets/duck.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=20261214a">
-<link rel="stylesheet" href="css/admin.css?v=20261214a">
+<link rel="stylesheet" href="css/style.css?v=20261214b">
+<link rel="stylesheet" href="css/admin.css?v=20261214b">
 </head>
 <body class="admin">
 <header class="admin-top">
@@ -128,6 +128,19 @@
       <button id="addBtn" class="primary big">＋ Add a gift</button>
       <button id="reeditBtn" class="ghost big">✨ Re-edit photos</button>
       <input id="adminSearch" type="search" placeholder="Search your gifts" aria-label="Search your gifts">
+      <div class="sort-box">
+        <label for="adminSort">Sort by</label>
+        <select id="adminSort">
+          <option value="name">Name</option>
+          <option value="category">Category</option>
+          <option value="price">Price</option>
+          <option value="stock">Stock (available)</option>
+          <option value="hidden">Shown / hidden</option>
+          <option value="discount">Discount</option>
+          <option value="added">Date added</option>
+        </select>
+        <button type="button" id="adminSortDir" class="ghost" title="Change the order">⬆ A → Z</button>
+      </div>
       <p id="adminCount" class="muted"></p>
       <p class="muted small">🏷️ <b>Discount or hide:</b> tick the box next to the gifts you want, then use the bar at the bottom. Hidden gifts keep all their details and come back the same when you show them again.</p>
     </div>
@@ -259,7 +272,7 @@
 </dialog>
 
 <div id="toast" class="toast" role="status"></div>
-<script src="js/config.js?v=20261214a"></script>
-<script type="module" src="js/admin.js?v=20261214a"></script>
+<script src="js/config.js?v=20261214b"></script>
+<script type="module" src="js/admin.js?v=20261214b"></script>
 </body>
 </html>

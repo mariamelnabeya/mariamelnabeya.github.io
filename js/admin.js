@@ -85,8 +85,9 @@ async function loadGifts() {
 
 function renderList() {
   const q = $("adminSearch").value.trim().toLowerCase();
+  const how = SORTS[$("adminSort").value] || SORTS.name, dir = sortDesc ? -1 : 1;
   const list = gifts.filter(g => !q || [g.name, g.category, g.description].join(" ").toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => dir * how.cmp(a, b) || a.name.localeCompare(b.name));
   const out = gifts.filter(g => g.stock < 1).length, hid = gifts.filter(g => g.hidden).length;
   const sale = gifts.filter(g => g.discount > 0).length;
   $("adminCount").textContent = `${gifts.length} gifts · ${out} out of stock · ${hid} hidden · ${sale} on discount`;
@@ -97,6 +98,32 @@ function renderList() {
   updateSelBar();
 }
 $("adminSearch").addEventListener("input", renderList);
+
+// ---------- sorting the gift list (the choice is remembered on this phone/computer) ----------
+const byText = k => (a, b) => (a[k] || "").localeCompare(b[k] || "", undefined, { sensitivity: "base" });
+const SORTS = {
+  name:     { cmp: byText("name"),                                   up: "A → Z",              down: "Z → A" },
+  category: { cmp: byText("category"),                               up: "A → Z",              down: "Z → A" },
+  price:    { cmp: (a, b) => salePrice(a.points, a.discount) - salePrice(b.points, b.discount), up: "Cheapest first", down: "Most expensive first" },
+  stock:    { cmp: (a, b) => a.stock - b.stock,                      up: "Out of stock first", down: "Most in stock first" },
+  hidden:   { cmp: (a, b) => (a.hidden ? 1 : 0) - (b.hidden ? 1 : 0), up: "Shown first",       down: "Hidden first" },
+  discount: { cmp: (a, b) => (a.discount || 0) - (b.discount || 0),  up: "Smallest discount first", down: "Biggest discount first" },
+  added:    { cmp: (a, b) => a.id - b.id,                            up: "Oldest first",       down: "Newest first" },
+};
+let sortDesc = false;
+try {
+  const saved = JSON.parse(localStorage.getItem("duckshop-gift-sort") || "{}");
+  if (SORTS[saved.by]) $("adminSort").value = saved.by;
+  sortDesc = !!saved.desc;
+} catch {}
+function updateSortDir() {
+  const how = SORTS[$("adminSort").value] || SORTS.name;
+  $("adminSortDir").textContent = (sortDesc ? "⬇ " : "⬆ ") + (sortDesc ? how.down : how.up);
+  try { localStorage.setItem("duckshop-gift-sort", JSON.stringify({ by: $("adminSort").value, desc: sortDesc })); } catch {}
+}
+$("adminSort").addEventListener("change", () => { updateSortDir(); renderList(); });
+$("adminSortDir").onclick = () => { sortDesc = !sortDesc; updateSortDir(); renderList(); };
+updateSortDir();
 
 // ---------- choose gifts for a discount ----------
 const picked = new Set();   // ids of the ticked gifts
