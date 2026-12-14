@@ -114,6 +114,19 @@ $("selApply").onclick = () => {
   setDiscount(pct);
 };
 $("selRemove").onclick = () => setDiscount(0);
+$("selHide").onclick = () => setHidden(true);
+$("selShow").onclick = () => setHidden(false);
+// Hide or show the ticked gifts. Nothing else changes: name, photo, price, discount and stock all stay.
+async function setHidden(hide) {
+  const ids = [...picked]; if (!ids.length) return;
+  const bar = $("selBar"); bar.querySelectorAll("button").forEach(b => b.disabled = true);
+  const { error } = await sb.from("gifts").update({ hidden: hide }).in("id", ids);
+  bar.querySelectorAll("button").forEach(b => b.disabled = false);
+  if (error) { toast(friendly(error)); return; }
+  gifts.forEach(g => { if (picked.has(g.id)) g.hidden = hide; });
+  const n = ids.length; picked.clear(); renderList();
+  toast(hide ? `🙈 ${n} gift${n === 1 ? "" : "s"} hidden. The girls can't see ${n === 1 ? "it" : "them"} now.` : `👁 ${n} gift${n === 1 ? " is" : "s are"} back in the shop.`);
+}
 async function setDiscount(pct) {
   const ids = [...picked]; if (!ids.length) return;
   const bar = $("selBar"); bar.querySelectorAll("button").forEach(b => b.disabled = true);

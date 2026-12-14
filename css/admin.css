@@ -196,3 +196,4 @@ textarea{font:inherit;padding:11px 14px;border:2px solid var(--line);border-radi
 #mergeKeep{padding:7px 10px}
 .admin-tools .check input{flex:none;min-width:0}
 .admin-tools .girls-check{width:auto;flex:none}
+.sel-sep{width:2px;align-self:stretch;background:rgba(255,255,255,.3);margin:0 2px}

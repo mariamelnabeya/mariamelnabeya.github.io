@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="icon" href="assets/duck.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=20261207a">
-<link rel="stylesheet" href="css/admin.css?v=20261207a">
+<link rel="stylesheet" href="css/style.css?v=20261214a">
+<link rel="stylesheet" href="css/admin.css?v=20261214a">
 </head>
 <body class="admin">
 <header class="admin-top">
@@ -129,7 +129,7 @@
       <button id="reeditBtn" class="ghost big">✨ Re-edit photos</button>
       <input id="adminSearch" type="search" placeholder="Search your gifts" aria-label="Search your gifts">
       <p id="adminCount" class="muted"></p>
-      <p class="muted small">🏷️ <b>Discount:</b> tick the box next to the gifts you want, then choose the discount in the bar at the bottom.</p>
+      <p class="muted small">🏷️ <b>Discount or hide:</b> tick the box next to the gifts you want, then use the bar at the bottom. Hidden gifts keep all their details and come back the same when you show them again.</p>
     </div>
     <div id="giftList" class="gift-list"></div>
     <div id="selBar" class="sel-bar" hidden>
@@ -138,6 +138,9 @@
       <label class="sel-pct">Discount <input id="selPct" type="number" min="1" max="90" step="1" inputmode="numeric" value="10"> %</label>
       <button type="button" id="selApply" class="primary">Apply discount</button>
       <button type="button" id="selRemove" class="ghost">Remove discount</button>
+      <span class="sel-sep" aria-hidden="true"></span>
+      <button type="button" id="selHide" class="ghost">🙈 Hide from shop</button>
+      <button type="button" id="selShow" class="ghost">👁 Show in shop</button>
       <button type="button" id="selClear" class="ghost" aria-label="Unselect all">✕</button>
     </div>
     </div>
@@ -256,7 +259,7 @@
 </dialog>
 
 <div id="toast" class="toast" role="status"></div>
-<script src="js/config.js?v=20261207a"></script>
-<script type="module" src="js/admin.js?v=20261207a"></script>
+<script src="js/config.js?v=20261214a"></script>
+<script type="module" src="js/admin.js?v=20261214a"></script>
 </body>
 </html>
